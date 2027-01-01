@@ -1,0 +1,20 @@
+# Build outputs
+build/
+out/
+*.apk
+*.idsig
+*.aab
+
+# Signing keys — never commit keystores
+*.jks
+*.keystore
+keystore.properties
+
+# Android Studio / IDE / OS files
+.idea/
+.gradle/
+local.properties
+*.iml
+.DS_Store
+Thumbs.db
+*.log
