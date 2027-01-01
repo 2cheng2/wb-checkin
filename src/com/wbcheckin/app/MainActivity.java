@@ -1,4 +1,4 @@
-package com.dsh.wbcheckin;
+package com.wbcheckin.app;
 
 import android.Manifest;
 import android.app.Activity;

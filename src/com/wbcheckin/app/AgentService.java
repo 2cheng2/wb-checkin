@@ -1,4 +1,4 @@
-package com.dsh.wbcheckin;
+package com.wbcheckin.app;
 
 import android.app.Service;
 import android.content.Context;
@@ -18,9 +18,9 @@ import java.util.concurrent.Executors;
  */
 public final class AgentService extends Service {
 
-    public static final String ACTION_START = "com.dsh.wbcheckin.ACTION_START";
-    public static final String ACTION_REFRESH = "com.dsh.wbcheckin.ACTION_REFRESH";
-    public static final String ACTION_NOTIFY = "com.dsh.wbcheckin.ACTION_NOTIFY";
+    public static final String ACTION_START = "com.wbcheckin.app.ACTION_START";
+    public static final String ACTION_REFRESH = "com.wbcheckin.app.ACTION_REFRESH";
+    public static final String ACTION_NOTIFY = "com.wbcheckin.app.ACTION_NOTIFY";
 
     private ExecutorService executor;
 

@@ -1,4 +1,4 @@
-package com.dsh.wbcheckin;
+package com.wbcheckin.app;
 
 import android.app.Notification;
 import android.app.NotificationChannel;

@@ -1,4 +1,4 @@
-package com.dsh.wbcheckin;
+package com.wbcheckin.app;
 
 import android.content.Context;
 import android.content.Intent;
@@ -12,7 +12,7 @@ import java.util.Locale;
  */
 public final class Engine {
 
-    public static final String ACTION_UPDATED = "com.dsh.wbcheckin.ACTION_UPDATED";
+    public static final String ACTION_UPDATED = "com.wbcheckin.app.ACTION_UPDATED";
     public static final int RESULT_SKIP = 0;
     public static final int RESULT_SUCCESS = 1;
     public static final int RESULT_RETRY = 2;

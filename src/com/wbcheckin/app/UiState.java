@@ -1,4 +1,4 @@
-package com.dsh.wbcheckin;
+package com.wbcheckin.app;
 
 import java.util.ArrayList;
 import java.util.List;

@@ -49,6 +49,13 @@
 5. **国风黑白蓝图界面**
    - 单文件自定义 `View` 绘制：黑底蓝图网格、双线机械图框、零点倒计时刻度盘、等宽积分大数字与朱红「已签」印章。
 
+## 下载安装（Releases）
+
+- 前往 [Releases](../../releases) 下载最新版 `WBCheckin-v1.0.0-release.apk`（约 49 KB）。
+- 每个发布包都附 SHA-256 校验值，安装前请核对；发布包使用专用发布密钥签名（证书主体 `CN=WB Checkin, O=wb-checkin contributors`，不含任何个人身份信息）。
+- **隐私承诺**：APK 内不含任何令牌、账号数据、构建机器路径或统计 SDK；安装后所有凭证只保存在应用私有目录。想自行验证？用 `unzip -p WBCheckin-v1.0.0-release.apk classes.dex | strings | grep -E "http|token"` 即可复查，DEX 中出现的域名只有 WorkBuddy 三个官方地址。
+- 注意：Release 包使用专用发布密钥签名；如果你之前安装过其他签名的测试版本，需要先卸载再安装。
+
 ## 快速开始
 
 ### 安装与授权
@@ -119,7 +126,7 @@
 ├── AndroidManifest.xml
 ├── build.sh                       # 纯命令行构建脚本（aapt2/javac/d8/apksigner）
 ├── res/                           # 主题、颜色、矢量图标
-└── src/com/dsh/wbcheckin/
+└── src/com/wbcheckin/app/
     ├── MainActivity.java          # 唯一 Activity：OAuth 登录引导、权限申请、通知回调
     ├── BlueprintView.java         # 自绘黑白蓝图 UI（登录页 / 仪表盘 / 历史账本）
     ├── WorkBuddy.java             # HTTP 层：OAuth、token 刷新、签到、余额查询

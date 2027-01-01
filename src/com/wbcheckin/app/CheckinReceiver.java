@@ -1,4 +1,4 @@
-package com.dsh.wbcheckin;
+package com.wbcheckin.app;
 
 import android.content.BroadcastReceiver;
 import android.content.Context;
@@ -12,7 +12,7 @@ import android.os.PowerManager;
  */
 public final class CheckinReceiver extends BroadcastReceiver {
 
-    public static final String ACTION_ALARM = "com.dsh.wbcheckin.ACTION_MIDNIGHT";
+    public static final String ACTION_ALARM = "com.wbcheckin.app.ACTION_MIDNIGHT";
 
     @Override
     public void onReceive(final Context context, Intent intent) {
