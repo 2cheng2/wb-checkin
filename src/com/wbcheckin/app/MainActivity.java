@@ -36,6 +36,7 @@ public final class MainActivity extends Activity implements BlueprintView.Listen
     private boolean receiverRegistered = false;
 
     private boolean historyOpen = false;
+    private boolean accountsOpen = false;
     private boolean loggingIn = false;
     private boolean pollInFlight = false;
     private boolean refreshing = false;
@@ -164,7 +165,11 @@ public final class MainActivity extends Activity implements BlueprintView.Listen
 
     @Override
     public void onBackPressed() {
-        if (historyOpen) {
+        if (accountsOpen) {
+            onBack();
+        } else if (historyOpen) {
+            onBack();
+        } else if (view.getPage() == BlueprintView.PAGE_LOGIN && Store.hasAccounts(this) && !loggingIn) {
             onBack();
         } else if (loggingIn) {
             onCancelLogin();
@@ -193,13 +198,13 @@ public final class MainActivity extends Activity implements BlueprintView.Listen
             s.nickname = c.displayName();
             s.regionLabel = c.regionLabel();
         }
-        s.balance = Store.balance(this);
-        s.balanceAt = Store.balanceAt(this);
-        s.todayChecked = Store.hasSuccessToday(this);
-        s.lastCheckinTime = Store.lastCheckinTime(this);
-        s.lastCheckinStatus = Store.lastCheckinStatus(this);
-        s.retryCount = Store.retryCount(this);
-        s.lastError = Store.lastError(this);
+        s.balance = c == null ? -1.0 : c.balance;
+        s.balanceAt = c == null ? 0L : c.balanceAt;
+        s.todayChecked = c != null && c.hasSuccessToday();
+        s.lastCheckinTime = c == null ? 0L : c.lastTime;
+        s.lastCheckinStatus = c == null ? "" : c.lastStatus;
+        s.retryCount = c == null ? 0 : c.retry;
+        s.lastError = c == null ? "" : c.lastError;
         s.nextAlarmAt = Store.nextAlarmAt(this);
         if (s.loggedIn && s.nextAlarmAt <= 0L) {
             s.nextAlarmAt = Scheduler.nextMidnight(System.currentTimeMillis());
@@ -218,6 +223,24 @@ public final class MainActivity extends Activity implements BlueprintView.Listen
         s.busyRefresh = refreshing;
         s.error = transientError == null ? "" : transientError;
         s.history = Store.history(this);
+        s.accounts.clear();
+        int done = 0;
+        for (Store.Cred acc : Store.accounts(this)) {
+            UiState.AccountUi a = new UiState.AccountUi();
+            a.id = acc.id;
+            a.label = acc.displayName();
+            a.regionLabel = acc.regionLabel();
+            a.statusLabel = acc.todayStatusLabel();
+            a.statusFailed = acc.authExpired || acc.finallyFailedToday();
+            a.balanceText = acc.balance >= 0
+                    ? "余额 " + Store.formatBalance(acc.balance) + " 积分" : "余额未刷新";
+            a.expired = acc.authExpired;
+            a.active = acc.id.equals(Store.activeId(this));
+            s.accounts.add(a);
+            if (acc.hasSuccessToday()) done++;
+        }
+        s.totalCount = s.accounts.size();
+        s.doneCount = done;
         view.setState(s);
         if (resumed && !historyOpen) {
             ui.removeCallbacks(countdownRunnable);
@@ -245,8 +268,9 @@ public final class MainActivity extends Activity implements BlueprintView.Listen
         if (loggingIn) return;
         loggingIn = true;
         transientError = "";
-        view.setHistoryMode(false);
         historyOpen = false;
+        accountsOpen = false;
+        view.setPage(BlueprintView.PAGE_LOGIN);
         final WorkBuddy.Realm realm = global ? WorkBuddy.Realm.GLOBAL : WorkBuddy.Realm.CN;
         pollRealm = realm;
         syncUi();
@@ -299,6 +323,9 @@ public final class MainActivity extends Activity implements BlueprintView.Listen
         transientError = "";
         refreshing = false;
         ui.removeCallbacks(refreshTimeoutRunnable);
+        accountsOpen = false;
+        historyOpen = false;
+        view.setPage(BlueprintView.PAGE_DASH);
         AgentService.start(this, AgentService.ACTION_START);
         syncUi();
         if (resumed) maybePermissionFlow();
@@ -379,14 +406,54 @@ public final class MainActivity extends Activity implements BlueprintView.Listen
     @Override
     public void onOpenHistory() {
         historyOpen = true;
-        view.setHistoryMode(true);
+        accountsOpen = false;
+        view.setPage(BlueprintView.PAGE_HISTORY);
         syncUi();
+    }
+
+    @Override
+    public void onOpenAccounts() {
+        accountsOpen = true;
+        historyOpen = false;
+        view.setPage(BlueprintView.PAGE_ACCOUNTS);
+        syncUi();
+    }
+
+    @Override
+    public void onSelectAccount(String id) {
+        Store.setActive(this, id);
+        transientError = "";
+        syncUi();
+        Notifier.update(this);
+    }
+
+    @Override
+    public void onAddAccount() {
+        accountsOpen = false;
+        historyOpen = false;
+        loggingIn = false;
+        transientError = "";
+        view.setPage(BlueprintView.PAGE_LOGIN);
+        syncUi();
+    }
+
+    @Override
+    public void onDeleteAccount(String id) {
+        Store.deleteAccount(this, id);
+        if (!Store.hasAccounts(this)) {
+            accountsOpen = false;
+            view.setPage(BlueprintView.PAGE_LOGIN);
+        }
+        Scheduler.schedule(this);
+        syncUi();
+        Notifier.update(this);
     }
 
     @Override
     public void onBack() {
         historyOpen = false;
-        view.setHistoryMode(false);
+        accountsOpen = false;
+        view.setPage(BlueprintView.PAGE_DASH);
         syncUi();
     }
 

@@ -8,10 +8,12 @@ import android.content.Context;
 import android.content.Intent;
 import android.graphics.drawable.Icon;
 
+import java.util.List;
+
 /**
- * One low-importance, silent, ongoing notification. It shows next check-in /
- * today's result / balance and offers a manual refresh action. No notification
- * is posted periodically; it is updated only when state actually changes.
+ * One low-importance, silent, ongoing notification. With multiple accounts it
+ * summarizes "done X / total Y" in the collapsed line and lists every account's
+ * status when expanded. Updated only when state actually changes.
  */
 public final class Notifier {
 
@@ -46,32 +48,49 @@ public final class Notifier {
     }
 
     public static Notification build(Context ctx) {
-        Store.Cred cred = Store.cred(ctx);
-        boolean expired = Store.authExpired(ctx);
+        List<Store.Cred> accounts = Store.accounts(ctx);
         String text;
         String big;
-        if (cred == null) {
+        if (accounts.isEmpty()) {
             text = "尚未连接账号 · 点按登录";
-            big = "尚未连接 WorkBuddy 账号\n点按打开应用，用浏览器完成一次授权";
-        } else if (expired) {
+            big = "尚未连接 WorkBuddy 账号\n点按打开应用，用浏览器完成一次授权\n支持添加多个账号同时签到";
+        } else if (Store.allAuthExpired(ctx)) {
             text = "登录已过期 · 点按重新连接";
-            big = "WorkBuddy 登录已过期，自动签到已暂停\n点按打开应用重新连接";
+            big = "全部账号的 WorkBuddy 登录已过期，自动签到已暂停\n点按打开应用重新连接";
         } else {
-            String balance = Store.balance(ctx) >= 0
-                    ? "余额 " + Store.formatBalance(Store.balance(ctx)) + " 积分"
-                    : "积分待刷新";
-            if (Store.hasSuccessToday(ctx)) {
-                text = "今日已签 " + Store.clock(Store.lastCheckinTime(ctx)) + " · " + balance;
-                big = "今日已签到 " + Store.clock(Store.lastCheckinTime(ctx)) + " · " + balance
+            int total = accounts.size();
+            int done = 0;
+            int retrying = 0;
+            for (Store.Cred c : accounts) {
+                if (c.hasSuccessToday()) done++;
+                else if (c.retry > 0) retrying++;
+            }
+            StringBuilder lines = new StringBuilder();
+            for (Store.Cred c : accounts) {
+                String bal = c.balance >= 0 ? "余额 " + Store.formatBalance(c.balance) : "余额待刷新";
+                if (lines.length() > 0) lines.append('\n');
+                lines.append("· ").append(c.displayName())
+                        .append("（").append(c.regionLabel()).append("）")
+                        .append("：").append(c.todayStatusLabel())
+                        .append(" · ").append(bal);
+                if (c.authExpired) lines.append(" · 需重新登录");
+            }
+            Store.Cred active = Store.cred(ctx);
+            String activeBal = active != null && active.balance >= 0
+                    ? Store.formatBalance(active.balance) + " 积分" : "积分待刷新";
+
+            if (done >= total) {
+                text = "今日已签 " + done + "/" + total + " · " + activeBal;
+                big = "今日 " + total + " 个账号全部签到完成\n" + lines
                         + "\n下次自动签到：明天 00:00";
-            } else if (Store.retryCount(ctx) > 0) {
-                text = "签到重试中（" + Store.retryCount(ctx) + "/2）· " + balance;
-                big = "零点签到未完成，正在低功耗重试 · " + balance
-                        + "\n每天最多 1 次主闹钟 + 2 次重试";
+            } else if (retrying > 0) {
+                text = "签到重试中 · 已签 " + done + "/" + total + " · " + activeBal;
+                big = "部分账号零点签到未完成，正在低功耗重试\n" + lines
+                        + "\n每个失败账号最多重试 2 次";
             } else {
-                text = "下次自动签到 00:00 · " + balance;
-                big = "下次自动签到：今天 00:00（熄屏也会唤醒）\n"
-                        + "每天一次闹钟 · 无常驻轮询 · " + balance;
+                text = "已签 " + done + "/" + total + " · 下次自动签到 00:00";
+                big = "多账号模式 · 每天零点依次为每个账号签到\n" + lines
+                        + "\n每天一次闹钟 · 无常驻轮询";
             }
         }
         Notification.Builder b = new Notification.Builder(ctx, CHANNEL_ID)
@@ -85,8 +104,8 @@ public final class Notifier {
                 .setShowWhen(false)
                 .setCategory(Notification.CATEGORY_STATUS)
                 .setVisibility(Notification.VISIBILITY_PRIVATE)
-                .setSubText("低功耗 · 每日一次");
-        if (cred != null && !expired) {
+                .setSubText("低功耗 · 多账号");
+        if (!accounts.isEmpty() && !Store.allAuthExpired(ctx)) {
             Intent refresh = new Intent(ctx, AgentService.class).setAction(AgentService.ACTION_REFRESH);
             int flags = PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE;
             PendingIntent pi = PendingIntent.getForegroundService(ctx, 2, refresh, flags);

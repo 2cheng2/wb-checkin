@@ -61,16 +61,16 @@ public final class AgentService extends Service {
         final String action = intent == null ? ACTION_NOTIFY : intent.getAction();
         if (ACTION_START.equals(action)) {
             executor.execute(() -> {
-                if (Store.cred(this) == null) {
+                if (!Store.hasAccounts(this)) {
                     Notifier.update(this);
                     Engine.broadcast(this);
-                } else if (Store.authExpired(this)) {
+                } else if (Store.allAuthExpired(this)) {
                     Scheduler.cancel(this);
                     Notifier.update(this);
                     Engine.broadcast(this);
                 } else {
                     Scheduler.schedule(this);
-                    if (!Store.hasSuccessToday(this)) {
+                    if (Store.anyAccountPending(this)) {
                         Engine.catchUpIfNeeded(this);
                     } else if (Store.balance(this) < 0) {
                         Engine.refreshBalance(this);
@@ -82,7 +82,7 @@ public final class AgentService extends Service {
             });
         } else if (ACTION_REFRESH.equals(action)) {
             executor.execute(() -> {
-                if (Store.cred(this) == null) {
+                if (!Store.hasAccounts(this)) {
                     Notifier.update(this);
                     Engine.broadcast(this);
                 } else {

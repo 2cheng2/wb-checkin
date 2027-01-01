@@ -281,6 +281,7 @@ public final class WorkBuddy {
         if (access.isEmpty()) throw new AuthException("刷新登录态失败，请重新连接");
 
         Store.Cred next = new Store.Cred();
+        next.id = c.id;
         next.region = c.region;
         next.accessToken = root.optString("accessToken", access);
         String rt = root.optString("refreshToken", "");

@@ -3,12 +3,17 @@ package com.wbcheckin.app;
 import android.content.Context;
 import android.content.Intent;
 
+import java.util.List;
 import java.util.Locale;
 
 /**
- * The small state machine around check-in and balance. All network work is
- * serialized; the only background work is the midnight alarm or an explicit
- * user refresh. No timers, no polling, no long-lived connections.
+ * The small state machine around check-in and balance, now multi-account.
+ *
+ * One pass iterates every stored account sequentially (a handful of HTTP
+ * requests — still far cheaper than any polling). Each account owns its own
+ * today-result, retry counter and expiry flag, so one broken account never
+ * blocks the others. All network work is serialized; the only background work
+ * is the midnight alarm or an explicit user refresh.
  */
 public final class Engine {
 
@@ -20,51 +25,105 @@ public final class Engine {
     public static final int RESULT_AUTH = 4;
     public static final int RESULT_NO_CRED = 5;
 
+    /** Aggregate outcome of one multi-account pass. */
+    public static final class Summary {
+        public int total;
+        public int done;       // already had a success today (skipped)
+        public int success;    // checked in this pass
+        public int already;    // server said already-checked-in
+        public int retrying;   // scheduled for a later retry
+        public int failed;     // final failure for today
+        public int expired;    // auth expired, needs re-login
+
+        public int okCount() {
+            return done + success + already;
+        }
+    }
+
     private Engine() {
     }
 
     /** Called by the alarm receiver, service startup and catch-up. */
-    public static synchronized int runScheduledCheckin(Context ctx, String source) {
-        int result = doRunScheduled(ctx, source);
+    public static synchronized Summary runScheduledCheckin(Context ctx, String source) {
+        Summary s = doRunScheduled(ctx, source);
         Notifier.update(ctx);
         broadcast(ctx);
-        return result;
+        return s;
     }
 
-    private static int doRunScheduled(Context ctx, String source) {
-        Store.Cred c = Store.cred(ctx);
-        if (c == null) return RESULT_NO_CRED;
-        if (Store.hasSuccessToday(ctx)) {
-            Store.setRetryCount(ctx, 0);
-            Scheduler.schedule(ctx);
-            return RESULT_SKIP;
-        }
-        if (Store.authExpired(ctx)) {
-            Scheduler.cancel(ctx);
-            return RESULT_AUTH;
-        }
+    private static Summary doRunScheduled(Context ctx, String source) {
+        Summary s = new Summary();
+        List<Store.Cred> list = Store.accounts(ctx);
+        s.total = list.size();
+        if (list.isEmpty()) return s;
+
         long now = System.currentTimeMillis();
+        // Light throttle so boot + service-start + alarm don't all hit the wire.
         if (("service".equals(source) || "boot".equals(source) || "catchup".equals(source))
                 && now - Store.lastAttemptAt(ctx) < 15_000L) {
-            return RESULT_SKIP;
+            for (Store.Cred c : list) {
+                if (c.hasSuccessToday()) s.done++;
+                else if (c.authExpired) s.expired++;
+                else if (c.finallyFailedToday()) s.failed++;
+            }
+            return s;
         }
         Store.setLastAttemptAt(ctx, now);
 
+        int maxRetry = 0;
+        boolean anyRetry = false;
+        boolean anyRunnable = false;
+
+        for (Store.Cred c : list) {
+            if (c.hasSuccessToday()) {
+                s.done++;
+                continue;
+            }
+            if (c.authExpired) {
+                s.expired++;
+                continue;
+            }
+            if (c.finallyFailedToday()) {
+                s.failed++;
+                continue;
+            }
+            anyRunnable = true;
+            runOne(ctx, c, source, s);
+            if (c.retry > 0) {
+                anyRetry = true;
+                if (c.retry > maxRetry) maxRetry = c.retry;
+            }
+        }
+
+        if (Store.allAuthExpired(ctx)) {
+            Scheduler.cancel(ctx);
+        } else if (anyRetry) {
+            Scheduler.scheduleRetry(ctx, Math.max(1, Math.min(maxRetry, 2)));
+        } else {
+            // Tomorrow's alarm always stays booked, even on a fully-failed day.
+            Scheduler.schedule(ctx);
+        }
+        if (!anyRunnable && !anyRetry) Scheduler.schedule(ctx);
+        return s;
+    }
+
+    /** One account: check in, refresh its balance, persist its own state. */
+    private static void runOne(Context ctx, Store.Cred c, String source, Summary s) {
         try {
             WorkBuddy.CheckinOutcome outcome = WorkBuddy.checkin(ctx, c);
             if (outcome.ok || outcome.already) {
                 String status = outcome.ok ? Store.STATUS_OK : Store.STATUS_ALREADY;
                 String message = friendlyMessage(status, outcome.message);
-                double balance = Store.balance(ctx);
+                double balance = c.balance;
                 String balanceError = "";
                 try {
                     balance = WorkBuddy.credits(ctx, c);
-                    Store.setBalance(ctx, balance, System.currentTimeMillis());
+                    Store.setBalance(ctx, c, balance, System.currentTimeMillis());
                 } catch (Exception e) {
                     balanceError = e.getMessage() == null ? "未知错误" : e.getMessage();
                 }
                 long t = System.currentTimeMillis();
-                if (!Store.hasRecordForToday(ctx, status)) {
+                if (!Store.hasRecordForToday(ctx, c, status)) {
                     Store.Record r = new Store.Record();
                     r.t = t;
                     r.date = Store.today();
@@ -72,90 +131,99 @@ public final class Engine {
                     r.message = message;
                     r.balance = balance;
                     r.source = source;
+                    r.accountId = c.id;
+                    r.accountName = c.displayName();
                     Store.addRecord(ctx, r);
                 }
-                Store.markCheckin(ctx, status, t);
-                Store.setLastError(ctx, balanceError.isEmpty() ? "" : "已签到，但积分刷新失败：" + clean(balanceError));
-                Scheduler.schedule(ctx);
-                return RESULT_SUCCESS;
+                Store.markCheckin(ctx, c, status, t);
+                if (!balanceError.isEmpty()) {
+                    c.lastError = "已签到，但积分刷新失败：" + clean(balanceError);
+                    Store.persist(ctx, c);
+                }
+                if (outcome.ok) s.success++;
+                else s.already++;
+                return;
             }
-            return failure(ctx, messageFor(outcome.message, "签到失败"), source);
+            // Business refusal (not already-signed): treat as a failure with retries.
+            failure(ctx, c, messageFor(outcome.message, "签到失败"), source, s);
         } catch (WorkBuddy.AuthException e) {
-            return authFailure(ctx, messageFor(e.getMessage(), "登录已过期，请重新连接"));
+            authFailure(ctx, c, messageFor(e.getMessage(), "登录已过期，请重新连接"), s);
         } catch (Exception e) {
             String msg = e.getMessage();
             if (msg == null || msg.trim().isEmpty()) msg = "网络异常";
-            return failure(ctx, msg, source);
+            failure(ctx, c, msg, source, s);
         }
     }
 
-    private static int failure(Context ctx, String message, String source) {
-        long now = System.currentTimeMillis();
+    private static void failure(Context ctx, Store.Cred c, String message, String source, Summary s) {
         String msg = messageFor(message, "签到失败");
-        Store.setLastError(ctx, msg);
-        int retry = Store.retryCount(ctx) + 1;
+        c.lastError = msg;
+        int retry = c.retry + 1;
         if (retry < 3) {
-            Store.setRetryCount(ctx, retry);
-            Scheduler.scheduleRetry(ctx, retry);
-            Store.setLastError(ctx, "未完成，稍后自动重试（" + retry + "/2）· " + msg);
-            return RESULT_RETRY;
+            c.retry = retry;
+            c.lastError = "未完成，稍后自动重试（" + retry + "/2）· " + msg;
+            Store.persist(ctx, c);
+            s.retrying++;
+            return;
         }
-        if (!Store.hasRecordForToday(ctx, Store.STATUS_FAIL)) {
+        long now = System.currentTimeMillis();
+        if (!Store.hasRecordForToday(ctx, c, Store.STATUS_FAIL)) {
             Store.Record r = new Store.Record();
             r.t = now;
             r.date = Store.today();
             r.status = Store.STATUS_FAIL;
             r.message = msg;
-            r.balance = Store.balance(ctx);
+            r.balance = c.balance;
             r.source = source;
+            r.accountId = c.id;
+            r.accountName = c.displayName();
             Store.addRecord(ctx, r);
         }
-        Store.setFinalFailure(ctx, now);
-        Store.setLastError(ctx, msg);
-        Scheduler.schedule(ctx);
-        return RESULT_FAIL;
+        Store.setFinalFailure(ctx, c, now);
+        c.lastError = msg;
+        Store.persist(ctx, c);
+        s.failed++;
     }
 
-    private static int authFailure(Context ctx, String message) {
+    private static void authFailure(Context ctx, Store.Cred c, String message, Summary s) {
         String msg = messageFor(message, "登录已过期，请重新连接");
-        Store.setAuthExpired(ctx, true);
-        Store.setLastError(ctx, msg);
-        Store.setRetryCount(ctx, 0);
-        if (!Store.hasRecordForToday(ctx, Store.STATUS_FAIL)) {
+        if (!Store.hasRecordForToday(ctx, c, Store.STATUS_FAIL)) {
             Store.Record r = new Store.Record();
             r.t = System.currentTimeMillis();
             r.date = Store.today();
             r.status = Store.STATUS_FAIL;
             r.message = msg;
-            r.balance = Store.balance(ctx);
+            r.balance = c.balance;
             r.source = "auth";
+            r.accountId = c.id;
+            r.accountName = c.displayName();
             Store.addRecord(ctx, r);
         }
-        Store.setFinalFailure(ctx, System.currentTimeMillis());
-        Scheduler.cancel(ctx);
-        return RESULT_AUTH;
+        Store.setAuthExpired(ctx, c, true);
+        c.lastError = msg;
+        Store.setFinalFailure(ctx, c, System.currentTimeMillis());
+        Store.persist(ctx, c);
+        s.expired++;
     }
 
-    /** Manual "refresh credit" action; does not attempt a check-in. */
+    /** Manual "refresh credit" action across every account. */
     public static synchronized void refreshBalance(Context ctx) {
-        Store.Cred c = Store.cred(ctx);
-        if (c == null) {
-            Notifier.update(ctx);
-            broadcast(ctx);
-            return;
-        }
-        try {
-            double b = WorkBuddy.credits(ctx, c);
-            Store.setBalance(ctx, b, System.currentTimeMillis());
-            Store.setLastError(ctx, "");
-        } catch (WorkBuddy.AuthException e) {
-            Store.setAuthExpired(ctx, true);
-            Store.setLastError(ctx, messageFor(e.getMessage(), "登录已过期，请重新连接"));
-            Scheduler.cancel(ctx);
-        } catch (Exception e) {
-            String msg = e.getMessage();
-            if (msg == null || msg.trim().isEmpty()) msg = "网络异常";
-            Store.setLastError(ctx, "刷新积分失败：" + msg);
+        List<Store.Cred> list = Store.accounts(ctx);
+        for (Store.Cred c : list) {
+            if (c.authExpired) continue;
+            try {
+                double b = WorkBuddy.credits(ctx, c);
+                Store.setBalance(ctx, c, b, System.currentTimeMillis());
+                c.lastError = "";
+                Store.persist(ctx, c);
+            } catch (WorkBuddy.AuthException e) {
+                authFailure(ctx, c, messageFor(e.getMessage(), "登录已过期，请重新连接"), new Summary());
+            } catch (Exception e) {
+                String msg = e.getMessage();
+                if (msg == null || msg.trim().isEmpty()) msg = "网络异常";
+                c.lastError = "刷新积分失败：" + msg;
+                Store.persist(ctx, c);
+            }
         }
         Notifier.update(ctx);
         broadcast(ctx);
@@ -163,20 +231,14 @@ public final class Engine {
 
     /**
      * Called on app open and service start. When the phone was off at midnight
-     * or a previous attempt failed, this quietly catches up today's check-in.
-     * A failed day is never retried in an endless loop.
+     * or a previous attempt failed, this quietly catches up. Accounts that are
+     * done, expired or finally failed for today are skipped inside the pass.
      */
     public static synchronized void catchUpIfNeeded(Context ctx) {
-        Store.Cred c = Store.cred(ctx);
-        if (c == null || Store.authExpired(ctx)) return;
-        if (Store.hasSuccessToday(ctx)) return;
-        if (Store.today().equals(Store.lastFailDate(ctx))) return;
+        if (Store.accounts(ctx).isEmpty()) return;
+        if (!Store.anyAccountPending(ctx)) return;
         long now = System.currentTimeMillis();
-        if (Store.retryCount(ctx) > 0) {
-            if (now - Store.lastAttemptAt(ctx) < 60_000L) return;
-        } else {
-            if (now - Store.lastAttemptAt(ctx) < 15_000L) return;
-        }
+        if (now - Store.lastAttemptAt(ctx) < 60_000L) return;
         runScheduledCheckin(ctx, "catchup");
     }
 

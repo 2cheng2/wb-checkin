@@ -26,6 +26,10 @@ public final class BlueprintView extends View {
         void onBack();
         void onExactAlarm();
         void onBattery();
+        void onOpenAccounts();
+        void onSelectAccount(String id);
+        void onAddAccount();
+        void onDeleteAccount(String id);
     }
 
     private static final int C_BG = 0xFF07080B;
@@ -53,11 +57,24 @@ public final class BlueprintView extends View {
     private final RectF rBattery = new RectF();
     private final RectF rBack = new RectF();
     private final RectF rTmp = new RectF();
+    private final RectF rAccountsBtn = new RectF();
+    private final RectF rAddAccount = new RectF();
+
+    public static final int PAGE_DASH = 0;
+    public static final int PAGE_HISTORY = 1;
+    public static final int PAGE_ACCOUNTS = 2;
+    public static final int PAGE_LOGIN = 3;
 
     private Listener listener;
     private UiState st = new UiState();
-    private boolean historyMode = false;
+    private int page = PAGE_DASH;
     private int pressedId = 0;
+    private final java.util.List<RectF> chipRects = new java.util.ArrayList<>();
+    private final java.util.List<String> chipIds = new java.util.ArrayList<>();
+    private final java.util.List<RectF> rowRects = new java.util.ArrayList<>();
+    private final java.util.List<RectF> delRects = new java.util.ArrayList<>();
+    private final java.util.List<String> rowIds = new java.util.ArrayList<>();
+    private String pendingDeleteId = "";
 
     private float scrollY = 0f;
     private float maxScroll = 0f;
@@ -83,16 +100,31 @@ public final class BlueprintView extends View {
         invalidate();
     }
 
-    public void setHistoryMode(boolean on) {
-        historyMode = on;
+    public void setPage(int p) {
+        page = p;
         scrollY = 0f;
         pressedId = 0;
         dragging = false;
+        chipIndexReset();
+        pendingDeleteId = "";
         invalidate();
     }
 
-    public boolean isHistoryMode() {
-        return historyMode;
+    public int getPage() {
+        return page;
+    }
+
+    /** v1.0 compatibility shim. */
+    public void setHistoryMode(boolean on) {
+        setPage(on ? PAGE_HISTORY : PAGE_DASH);
+    }
+
+    private void chipIndexReset() {
+        chipRects.clear();
+        chipIds.clear();
+        rowRects.clear();
+        delRects.clear();
+        rowIds.clear();
     }
 
     private void paintInit() {
@@ -177,8 +209,12 @@ public final class BlueprintView extends View {
         if (w <= 0 || h <= 0) return;
         drawGrid(canvas, w, h);
         drawFrame(canvas, w, h);
-        if (historyMode) {
+        if (page == PAGE_HISTORY) {
             drawHistory(canvas, w, h);
+        } else if (page == PAGE_ACCOUNTS) {
+            drawAccounts(canvas, w, h);
+        } else if (page == PAGE_LOGIN) {
+            drawLogin(canvas, w, h);
         } else if (st.loggedIn && !st.authExpired) {
             drawDashboard(canvas, w, h);
         } else {
@@ -282,6 +318,8 @@ public final class BlueprintView extends View {
         rHistory.setEmpty();
         rExact.setEmpty();
         rBattery.setEmpty();
+        rAccountsBtn.setEmpty();
+        rAddAccount.setEmpty();
     }
 
     private void computeBottom(int w, int h, RectF primary, RectF history, RectF[] outBadges) {
@@ -315,7 +353,8 @@ public final class BlueprintView extends View {
         rExact.set(badges[0]);
         rBattery.set(badges[1]);
 
-        float regionTop = dp(118f);
+        drawAccountChips(canvas, w);
+        float regionTop = dp(166f);
         float regionBottom = primary.top - dp(10f);
         float avail = regionBottom - regionTop;
         float R = Math.max(dp(30f), Math.min(dp(72f), (avail - dp(126f)) / 2f));
@@ -643,6 +682,176 @@ public final class BlueprintView extends View {
         canvas.restore();
     }
 
+    /** Row of account switch chips + a manage chip; also shows the X/Y summary. */
+    private void drawAccountChips(Canvas canvas, int w) {
+        chipRects.clear();
+        chipIds.clear();
+        float x0 = dp(26f);
+        float x1 = w - dp(26f);
+        float chipY = dp(112f);
+        float chipH = dp(30f);
+        float manageW = dp(62f);
+        float gap = dp(6f);
+        float limit = x1 - manageW - gap;
+        float x = x0;
+        int n = st.accounts.size();
+        for (int i = 0; i < n; i++) {
+            UiState.AccountUi ac = st.accounts.get(i);
+            float avail = limit - x;
+            if (avail < dp(56f)) break;
+            String label = ac.label;
+            float tw = widthOf(label, 9.5f, SANS_BOLD, 0f) + dp(6f);
+            float cw = tw + dp(18f);
+            if (cw > avail) {
+                label = fit(label, 9.5f, SANS_BOLD, 0f, avail - dp(18f) - dp(6f));
+                cw = avail;
+            }
+            RectF r = new RectF(x, chipY, x + cw, chipY + chipH);
+            chipRects.add(r);
+            chipIds.add(ac.id);
+            drawChip(canvas, r, label, ac.active, ac.statusFailed, pressedId == 100 + i);
+            x += cw + gap;
+        }
+        rAccountsBtn.set(x1 - manageW, chipY, x1, chipY + chipH);
+        drawChip(canvas, rAccountsBtn, "管理 ⚙", false, false, pressedId == 9);
+        txt(canvas, "ACCOUNTS " + st.doneCount + "/" + st.totalCount + " SIGNED TODAY",
+                x0, chipY + chipH + dp(14f), 7.6f, MONO, C_MUTED, Paint.Align.LEFT, 0.10f);
+    }
+
+    private void drawChip(Canvas canvas, RectF r, String label, boolean active,
+                          boolean failed, boolean pressed) {
+        sp.setPathEffect(null);
+        sp.setStyle(Paint.Style.FILL);
+        if (active) {
+            sp.setColor(pressed ? 0xFFD6DCE4 : C_TEXT);
+            sp.setAlpha(255);
+        } else {
+            sp.setColor(failed ? a(C_RED, 26) : C_SURFACE);
+            sp.setAlpha(pressed ? 60 : 220);
+        }
+        canvas.drawRect(r, sp);
+        sp.setStyle(Paint.Style.STROKE);
+        sp.setColor(active ? C_TEXT : (failed ? C_RED : C_MUTED));
+        sp.setAlpha(active ? 255 : (failed ? 230 : 140));
+        sp.setStrokeWidth(dp(active ? 1.4f : 0.9f));
+        canvas.drawRect(r, sp);
+        txt(canvas, label, r.centerX(), r.centerY() + dp(3.4f), 9.5f, SANS_BOLD,
+                active ? C_BG : (failed ? C_RED : C_TEXT), Paint.Align.CENTER, 0.03f);
+    }
+
+    /** Account management page: switch active, delete (two-tap), add new. */
+    private void drawAccounts(Canvas canvas, int w, int h) {
+        clearHitRects();
+        chipIndexReset();
+        int n = st.accounts.size();
+        drawHeader(canvas, w, "账号管理", "ACCOUNTS · " + n + " CONNECTED · TAP TO SWITCH", true);
+        float x0 = dp(26f);
+        float x1 = w - dp(26f);
+        float listTop = dp(120f);
+        float listBottom = h - dp(104f);
+        float listH = listBottom - listTop;
+        float itemH = dp(86f);
+        float contentH = Math.max(n, 1) * itemH;
+        maxScroll = Math.max(0f, contentH - listH);
+        if (scrollY > maxScroll) scrollY = maxScroll;
+        if (scrollY < 0f) scrollY = 0f;
+
+        if (n == 0) {
+            float cy = listTop + listH * 0.4f;
+            txt(canvas, "还没有账号", w / 2f, cy, 16.0f, SANS_BOLD, C_TEXT, Paint.Align.CENTER, 0.06f);
+            txt(canvas, "点下方按钮添加第一个 WorkBuddy 账号", w / 2f, cy + dp(24f), 9.5f, SANS,
+                    C_MUTED, Paint.Align.CENTER, 0f);
+        } else {
+            canvas.save();
+            canvas.clipRect(x0 - dp(2f), listTop, x1 + dp(2f), listBottom);
+            for (int i = 0; i < n; i++) {
+                UiState.AccountUi ac = st.accounts.get(i);
+                float top = listTop + i * itemH - scrollY;
+                if (top + itemH < listTop || top > listBottom) continue;
+                rowRects.add(new RectF(x0, top, x1, top + itemH - dp(8f)));
+                rowIds.add(ac.id);
+
+                sp.setPathEffect(null);
+                sp.setStyle(Paint.Style.FILL);
+                sp.setColor(C_SURFACE);
+                sp.setAlpha(220);
+                canvas.drawRect(x0, top, x1, top + itemH - dp(8f), sp);
+                sp.setStyle(Paint.Style.STROKE);
+                sp.setColor(ac.active ? C_TEXT : C_MUTED);
+                sp.setAlpha(ac.active ? 235 : 110);
+                sp.setStrokeWidth(dp(ac.active ? 1.6f : 1.0f));
+                canvas.drawRect(x0, top, x1, top + itemH - dp(8f), sp);
+
+                // delete (two-tap confirm)
+                float delW = dp(50f);
+                float delH = dp(24f);
+                RectF del = new RectF(x1 - dp(12f) - delW, top + dp(10f), x1 - dp(12f), top + dp(10f) + delH);
+                delRects.add(del);
+                boolean confirming = ac.id.equals(pendingDeleteId);
+                sp.setStyle(Paint.Style.FILL);
+                sp.setColor(confirming ? C_RED : C_TEXT);
+                sp.setAlpha(confirming ? 40 : 10);
+                canvas.drawRect(del, sp);
+                sp.setStyle(Paint.Style.STROKE);
+                sp.setColor(confirming ? C_RED : C_MUTED);
+                sp.setAlpha(confirming ? 235 : 130);
+                sp.setStrokeWidth(dp(1.0f));
+                canvas.drawRect(del, sp);
+                txt(canvas, confirming ? "确认?" : "删除", del.centerX(), del.centerY() + dp(3.4f),
+                        9.0f, SANS_BOLD, confirming ? C_RED : C_MUTED, Paint.Align.CENTER, 0.04f);
+
+                // name + active dot
+                txt(canvas, ac.active ? "● " : "   ", x0 + dp(14f), top + dp(30f), 11.0f, SANS_BOLD,
+                        C_RED, Paint.Align.LEFT, 0f);
+                txtFit(canvas, ac.label, x0 + dp(34f), top + dp(30f), 15.0f, SANS_BOLD,
+                        ac.active ? C_TEXT : a(C_TEXT, 190), Paint.Align.LEFT, 0.02f,
+                        x1 - dp(80f) - x0 - dp(34f));
+                txt(canvas, ac.regionLabel, x0 + dp(14f), top + dp(50f), 8.0f, MONO, C_MUTED,
+                        Paint.Align.LEFT, 0.06f);
+                txt(canvas, ac.balanceText, x0 + dp(14f), top + dp(66f), 8.4f, MONO, C_MUTED,
+                        Paint.Align.LEFT, 0.03f);
+
+                // status chip
+                float chipW = dp(46f);
+                float chipH = dp(20f);
+                float chipTop = top + dp(46f);
+                float chipLeft = x1 - dp(12f) - chipW;
+                boolean bad = ac.statusFailed;
+                sp.setStyle(Paint.Style.FILL);
+                sp.setColor(bad ? C_RED : C_TEXT);
+                sp.setAlpha(bad ? 26 : 12);
+                canvas.drawRect(chipLeft, chipTop, chipLeft + chipW, chipTop + chipH, sp);
+                sp.setStyle(Paint.Style.STROKE);
+                sp.setColor(bad ? C_RED : C_TEXT);
+                sp.setAlpha(bad ? 230 : 170);
+                sp.setStrokeWidth(dp(0.9f));
+                canvas.drawRect(chipLeft, chipTop, chipLeft + chipW, chipTop + chipH, sp);
+                txt(canvas, ac.statusLabel, chipLeft + chipW / 2f, chipTop + dp(13.6f), 9.0f,
+                        SANS_BOLD, bad ? C_RED : C_TEXT, Paint.Align.CENTER, 0.04f);
+            }
+            canvas.restore();
+
+            if (maxScroll > 0f) {
+                float trackX = w - dp(17f);
+                float thumbH = Math.max(dp(26f), listH * (listH / contentH));
+                float travel = listH - thumbH;
+                float thumbTop = listTop + (maxScroll <= 0 ? 0 : (scrollY / maxScroll) * travel);
+                sp.setStyle(Paint.Style.FILL);
+                sp.setColor(C_TEXT);
+                sp.setAlpha(28);
+                canvas.drawRect(trackX - dp(1f), listTop, trackX + dp(1f), listBottom, sp);
+                sp.setAlpha(140);
+                canvas.drawRect(trackX - dp(1f), thumbTop, trackX + dp(1f), thumbTop + thumbH, sp);
+            }
+        }
+
+        float abTop = h - dp(92f);
+        rAddAccount.set(x0, abTop, x1, abTop + dp(50f));
+        drawButton(canvas, rAddAccount, "＋ 添加新账号", "ADD ACCOUNT · CN / GLOBAL", true, false,
+                pressedId == 11);
+        drawFooter(canvas, w, h);
+    }
+
     private void drawHistory(Canvas canvas, int w, int h) {
         clearHitRects();
         int n = st.history.size();
@@ -724,9 +933,13 @@ public final class BlueprintView extends View {
             txtFit(canvas, msg, xText, top + dp(43f), 10.2f, SANS, ok ? a(C_TEXT, 228) : C_RED,
                     Paint.Align.LEFT, 0f, x1 - xText);
 
-            // balance + source
+            // balance + account + source
             String bal = r.balance >= 0 ? "余额 " + Store.formatBalance(r.balance) + " 积分" : "余额未刷新";
-            txt(canvas, bal, xText, top + dp(57f), 8.0f, MONO, C_MUTED, Paint.Align.LEFT, 0.03f);
+            if (r.accountName != null && !r.accountName.isEmpty()) {
+                bal = bal + " · " + r.accountName;
+            }
+            txtFit(canvas, bal, xText, top + dp(57f), 8.0f, MONO, C_MUTED, Paint.Align.LEFT, 0.03f,
+                    x1 - xText - dp(84f));
             txt(canvas, sourceLabel(r.source), x1, top + dp(57f), 7.4f, MONO, C_MUTED,
                     Paint.Align.RIGHT, 0.08f);
 
@@ -773,6 +986,10 @@ public final class BlueprintView extends View {
 
     // ------------------------------------------------------------------ touch
 
+    private boolean scrollablePage() {
+        return page == PAGE_HISTORY || page == PAGE_ACCOUNTS;
+    }
+
     @Override
     public boolean onTouchEvent(MotionEvent ev) {
         float x = ev.getX();
@@ -782,11 +999,11 @@ public final class BlueprintView extends View {
                 downY = y;
                 lastY = y;
                 dragging = false;
-                pressedId = inHistory() ? (rBack.contains(x, y) ? 8 : 0) : hit(x, y);
+                pressedId = hit(x, y);
                 invalidate();
                 return true;
             case MotionEvent.ACTION_MOVE:
-                if (inHistory()) {
+                if (scrollablePage() && pressedId == 0) {
                     if (Math.abs(y - downY) > dp(5f)) dragging = true;
                     if (dragging) {
                         float dy = lastY - y;
@@ -800,22 +1017,18 @@ public final class BlueprintView extends View {
                 }
                 return true;
             case MotionEvent.ACTION_UP:
-                if (inHistory()) {
-                    int id = pressedId;
-                    boolean wasDrag = dragging;
-                    pressedId = 0;
-                    dragging = false;
-                    invalidate();
-                    if (id == 8 && !wasDrag && rBack.contains(x, y) && listener != null) {
-                        listener.onBack();
-                    }
-                    return true;
-                }
                 int up = hit(x, y);
                 int down = pressedId;
+                boolean wasDrag = dragging;
                 pressedId = 0;
+                dragging = false;
                 invalidate();
-                if (listener != null && up != 0 && up == down) dispatch(up);
+                if (listener == null) return true;
+                if (scrollablePage() && down == 8 && up == 8 && !wasDrag) {
+                    listener.onBack();
+                    return true;
+                }
+                if (!wasDrag && up != 0 && up == down) dispatch(up);
                 return true;
             case MotionEvent.ACTION_CANCEL:
                 pressedId = 0;
@@ -825,10 +1038,6 @@ public final class BlueprintView extends View {
             default:
                 return super.onTouchEvent(ev);
         }
-    }
-
-    private boolean inHistory() {
-        return historyMode;
     }
 
     private boolean inside(int id, float x, float y) {
@@ -849,12 +1058,38 @@ public final class BlueprintView extends View {
                 return rBattery.contains(x, y);
             case 8:
                 return rBack.contains(x, y);
+            case 9:
+                return rAccountsBtn.contains(x, y);
+            case 11:
+                return rAddAccount.contains(x, y);
             default:
+                if (id >= 100 && id - 100 < chipRects.size()) {
+                    return chipRects.get(id - 100).contains(x, y);
+                }
                 return false;
         }
     }
 
     private int hit(float x, float y) {
+        if (page == PAGE_HISTORY) {
+            return rBack.contains(x, y) ? 8 : 0;
+        }
+        if (page == PAGE_ACCOUNTS) {
+            if (rBack.contains(x, y)) return 8;
+            if (rAddAccount.contains(x, y)) return 11;
+            for (int i = 0; i < delRects.size(); i++) {
+                if (delRects.get(i).contains(x, y)) return 30 + i;
+            }
+            for (int i = 0; i < rowRects.size(); i++) {
+                if (rowRects.get(i).contains(x, y)) return 20 + i;
+            }
+            return 0;
+        }
+        // dashboard chips sit above everything else
+        for (int i = 0; i < chipRects.size(); i++) {
+            if (chipRects.get(i).contains(x, y)) return 100 + i;
+        }
+        if (rAccountsBtn.contains(x, y)) return 9;
         if (rLoginCn.contains(x, y)) return 1;
         if (rLoginGlobal.contains(x, y)) return 2;
         if (rCancel.contains(x, y)) return 3;
@@ -868,6 +1103,27 @@ public final class BlueprintView extends View {
     }
 
     private void dispatch(int id) {
+        if (id >= 100 && id - 100 < chipIds.size()) {
+            listener.onSelectAccount(chipIds.get(id - 100));
+            return;
+        }
+        if (id >= 20 && id - 20 < rowIds.size()) {
+            pendingDeleteId = "";
+            listener.onSelectAccount(rowIds.get(id - 20));
+            return;
+        }
+        if (id >= 30 && id - 30 < rowIds.size()) {
+            String accId = rowIds.get(id - 30);
+            if (!accId.equals(pendingDeleteId)) {
+                // First tap arms the confirmation; second tap deletes.
+                pendingDeleteId = accId;
+                invalidate();
+                return;
+            }
+            pendingDeleteId = "";
+            listener.onDeleteAccount(accId);
+            return;
+        }
         switch (id) {
             case 1:
                 listener.onLogin(false);
@@ -892,6 +1148,12 @@ public final class BlueprintView extends View {
                 break;
             case 8:
                 listener.onBack();
+                break;
+            case 9:
+                listener.onOpenAccounts();
+                break;
+            case 11:
+                listener.onAddAccount();
                 break;
             default:
                 break;
