@@ -33,7 +33,6 @@ public final class Store {
 
     private static final String PREF = "wb";
     private static final int HISTORY_CAP = 180;
-    private static final int MAX_ACCOUNTS = 8;
     private static final String K_ACCOUNTS = "accounts";
     private static final String K_ACTIVE = "active_id";
     private static final String K_HISTORY = "history";
@@ -359,7 +358,6 @@ public final class Store {
                 return;
             }
         }
-        if (list.size() >= MAX_ACCOUNTS) list.remove(list.size() - 1);
         list.add(x);
         writeAccounts(c, list);
     }
@@ -383,8 +381,7 @@ public final class Store {
             n.balanceAt = list.get(index).balanceAt;
             list.set(index, n);
         } else {
-            if (list.size() >= MAX_ACCOUNTS) list.remove(list.size() - 1);
-            list.add(n);
+                list.add(n);
         }
         writeAccounts(c, list);
         SharedPreferences.Editor e = sp(c).edit();

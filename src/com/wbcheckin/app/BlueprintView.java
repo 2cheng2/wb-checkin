@@ -783,7 +783,7 @@ public final class BlueprintView extends View {
                 canvas.drawRect(x0, top, x1, top + itemH - dp(8f), sp);
 
                 // delete (two-tap confirm)
-                float delW = dp(50f);
+                float delW = dp(64f);
                 float delH = dp(24f);
                 RectF del = new RectF(x1 - dp(12f) - delW, top + dp(10f), x1 - dp(12f), top + dp(10f) + delH);
                 delRects.add(del);
@@ -797,7 +797,7 @@ public final class BlueprintView extends View {
                 sp.setAlpha(confirming ? 235 : 130);
                 sp.setStrokeWidth(dp(1.0f));
                 canvas.drawRect(del, sp);
-                txt(canvas, confirming ? "确认?" : "删除", del.centerX(), del.centerY() + dp(3.4f),
+                txt(canvas, confirming ? "确认删除" : "删除", del.centerX(), del.centerY() + dp(3.4f),
                         9.0f, SANS_BOLD, confirming ? C_RED : C_MUTED, Paint.Align.CENTER, 0.04f);
 
                 // name + active dot
@@ -1063,6 +1063,12 @@ public final class BlueprintView extends View {
             case 11:
                 return rAddAccount.contains(x, y);
             default:
+                if (id >= 30 && id - 30 < delRects.size()) {
+                    return delRects.get(id - 30).contains(x, y);
+                }
+                if (id >= 20 && id - 20 < rowRects.size()) {
+                    return rowRects.get(id - 20).contains(x, y);
+                }
                 if (id >= 100 && id - 100 < chipRects.size()) {
                     return chipRects.get(id - 100).contains(x, y);
                 }

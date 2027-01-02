@@ -71,8 +71,8 @@ D8_BIN="$(pick_tool "${D8:-$BT/d8}" d8 --version)"
 ZIPALIGN_BIN="$(pick_tool "${ZIPALIGN:-$BT/zipalign}" zipalign --help)"
 APKSIGNER_BIN="$(pick_tool "${APKSIGNER:-$BT/apksigner}" apksigner --version)"
 
-VERSION_CODE="${VERSION_CODE:-1}"
-VERSION_NAME="${VERSION_NAME:-1.0.0}"
+VERSION_CODE="${VERSION_CODE:-3}"
+VERSION_NAME="${VERSION_NAME:-1.1.1}"
 MIN_SDK=26
 TARGET_SDK=34
 
